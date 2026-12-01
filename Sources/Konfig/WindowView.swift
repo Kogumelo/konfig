@@ -56,6 +56,13 @@ struct WindowView: View {
 
 struct Sidebar: View {
     @Bindable var model: WindowModel
+    /// Groups the user folded; every group starts open.
+    @State private var collapsed: Set<String> = []
+
+    func expanded(_ id: String) -> Binding<Bool> {
+        Binding(get: { !collapsed.contains(id) },
+                set: { if $0 { collapsed.remove(id) } else { collapsed.insert(id) } })
+    }
 
     /// Sections standalone or grouped by `[[array]]`, in file order.
     enum Node: Identifiable {
@@ -106,27 +113,41 @@ struct Sidebar: View {
                     case .section(let s):
                         line(s, icon: s.id == FormSection.rootID ? "doc" : "tablecells")
                     case .group(let g, let items):
-                        HStack {
-                            Label(g, systemImage: "list.bullet")
-                            Spacer()
-                            Text("\(items.first?.totalItems ?? items.count)")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        .selectionDisabled()
-                        let level = (items.first?.path.count ?? 0)
-                        ForEach(items) { s in
-                            if s.path.count == level {
-                                line(s, icon: nil).padding(.leading, 18)
-                            } else {
-                                line(s, icon: nil, title: s.group.map { "\($0) › \(s.title)" } ?? s.title)
-                                    .padding(.leading, 34)
+                        DisclosureGroup(isExpanded: expanded(node.id)) {
+                            let level = (items.first?.path.count ?? 0)
+                            ForEach(items) { s in
+                                if s.path.count == level {
+                                    line(s, icon: nil)
+                                } else {
+                                    line(s, icon: nil, title: s.group.map { "\($0) › \(s.title)" } ?? s.title)
+                                        .padding(.leading, 16)
+                                }
                             }
+                        } label: {
+                            HStack {
+                                Label(g, systemImage: "list.bullet")
+                                Spacer()
+                                // collapsed: the dot of the hidden items moves up to the header
+                                if collapsed.contains(node.id), items.contains(where: { $0.fields.contains { model.changed.contains($0.id) } }) {
+                                    Circle().fill(.tint).frame(width: 6, height: 6).help(NSLocalizedString("Section with unsaved changes", comment: "Sidebar dot help"))
+                                }
+                                Text("\(items.first?.totalItems ?? items.count)")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            .selectionDisabled()
                         }
                     }
                 }
             }
         }
         .listStyle(.sidebar)
+        .onChange(of: model.selection) { _, id in
+            // selecting a hidden item (from the text mode, say) opens its group
+            if !collapsed.isEmpty, let g = nodes.first(where: { if case .group(_, let items) = $0 { items.contains { $0.id == id } } else { false } }),
+               collapsed.contains(g.id) {
+                collapsed.remove(g.id)
+            }
+        }
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .leading, spacing: 6) {
                 if model.jsoncNotice {
